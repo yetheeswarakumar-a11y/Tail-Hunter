@@ -1,0 +1,29 @@
+{
+  "mode": "mock",
+  "is_mock": true,
+  "config": {
+    "cpu_hogs": 8,
+    "hog_priority": 30,
+    "flood_rate": 46000,
+    "memory_mb": 64,
+    "crash_at_ms": 2000,
+    "duration_s": 30
+  },
+  "search_p99_9": 472.2261735296432,
+  "fresh_10seed_mean_p99_9": 480.06227095395326,
+  "fresh_10seed_std_p99_9": 40.80044733537087,
+  "long_n": 200000,
+  "long_p99_9": 484.6517456413043,
+  "long_max": 2406.1406835096213,
+  "deadline_us": 200.0,
+  "evt_p_miss": 0.005829300446860506,
+  "emp_p_miss": 0.005885,
+  "ci_low": 0.005477060089332025,
+  "ci_high": 0.006124945189537621,
+  "flags": {
+    "stability_pass": true,
+    "independence_pass": true,
+    "qq_pass": true,
+    "sufficiency_pass": true
+  }
+}
