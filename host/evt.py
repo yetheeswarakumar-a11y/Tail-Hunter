@@ -368,6 +368,9 @@ def check_sufficiency(x, d, q=0.99, fit=None, min_exc=50, max_extrap_ratio=3.0):
     if d < fit["u"]:
         msg = f"deadline {d:.1f} is below threshold u={fit['u']:.1f}; use empirical estimate"
         warn_messages.append(msg)
+        expected_exceed_deadline = float(n * np.mean(x > d))
+    else:
+        expected_exceed_deadline = float(n * p_miss(d, fit))
 
     if d > max_extrap_ratio * x_max:
         status = "not estimable"
@@ -378,8 +381,14 @@ def check_sufficiency(x, d, q=0.99, fit=None, min_exc=50, max_extrap_ratio=3.0):
         )
         warnings.warn(msg, UserWarning, stacklevel=2)
         warn_messages.append(msg)
+    elif expected_exceed_deadline < 1.0 or n_exc < 100:
+        status = "low confidence"
+        estimable = True
+        warn_messages.append(
+            f"low confidence: expected_exceed_deadline={expected_exceed_deadline:.2f}, n_exc={n_exc}"
+        )
     else:
-        status = "ok" if n_exc >= min_exc else "low_sample_warning"
+        status = "ok"
         estimable = True
 
     return {
@@ -392,6 +401,7 @@ def check_sufficiency(x, d, q=0.99, fit=None, min_exc=50, max_extrap_ratio=3.0):
         "observed_max": x_max,
         "extrap_ratio": extrap_ratio,
         "max_extrap_ratio": float(max_extrap_ratio),
+        "expected_exceed_deadline": expected_exceed_deadline,
         "estimable": estimable,
         "status": status,
         "warnings": warn_messages,

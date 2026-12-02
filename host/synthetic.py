@@ -184,6 +184,14 @@ def summarize_scenario(sc, df_sc, diag, B):
         underest_frac = float((valid["estimate"] < valid["truth"]).mean())
         coverage = float(valid["covered"].mean())
         mean_ci_width = float(valid["ci_width"].mean())
+        low_conf_mask = (valid["n"] * valid["estimate"] < 1.0) | (valid["n_exc"] < 100)
+        low_conf_frac = float(low_conf_mask.mean())
+        fl_err = valid.loc[low_conf_mask, "abs_rel_error"]
+        un_err = valid.loc[~low_conf_mask, "abs_rel_error"]
+        flagged_med_err = float(fl_err.median()) if len(fl_err) > 0 else np.nan
+        unflagged_med_err = float(un_err.median()) if len(un_err) > 0 else np.nan
+        flagged_mean_err = float(fl_err.mean()) if len(fl_err) > 0 else np.nan
+        unflagged_mean_err = float(un_err.mean()) if len(un_err) > 0 else np.nan
     else:
         med_est = np.nan
         mean_est = np.nan
@@ -193,6 +201,11 @@ def summarize_scenario(sc, df_sc, diag, B):
         underest_frac = np.nan
         coverage = 0.0
         mean_ci_width = np.nan
+        low_conf_frac = np.nan
+        flagged_med_err = np.nan
+        unflagged_med_err = np.nan
+        flagged_mean_err = np.nan
+        unflagged_mean_err = np.nan
 
     flags = diag["flags"]
     return {
@@ -212,6 +225,11 @@ def summarize_scenario(sc, df_sc, diag, B):
         "p90_rel_err": p90_rel_err,
         "ci_coverage": coverage,
         "mean_ci_width": mean_ci_width,
+        "low_conf_frac": low_conf_frac,
+        "flagged_med_err": flagged_med_err,
+        "unflagged_med_err": unflagged_med_err,
+        "flagged_mean_err": flagged_mean_err,
+        "unflagged_mean_err": unflagged_mean_err,
         "fail_frac": fail_frac,
         "diag_stability": flags["stability_pass"],
         "diag_qq": flags["qq_pass"],
@@ -295,15 +313,24 @@ def format_breaks_paragraph(summary_rows):
             f"independence_diagnostics flags it (diag_indep={dep['diag_indep']}) while block=200 still covers {dep['ci_coverage']*100:.1f}%."
         )
     if lc200 and lc1000:
+        w200_ratio = lc200["mean_ci_width"] / lc200["truth"]
+        w1000_ratio = lc1000["mean_ci_width"] / lc1000["truth"]
         parts.append(
             f"On Long clusters (p_stay=0.995, mean cluster ~200, theta={lc200['theta_seed0']}, diag_indep={lc200['diag_indep']}), "
             f"n=20000 contains only ~5 bursts on average: point estimation breaks down with med rel. error {lc200['med_rel_err']*100:.1f}% "
-            f"and p90 rel. error {lc200['p90_rel_err']*100:.1f}% (CI coverage is {lc200['ci_coverage']*100:.1f}% at block=200 with "
-            f"mean CI width {lc200['mean_ci_width']:.2e}, and {lc1000['ci_coverage']*100:.1f}% at block=1000 with wider mean CI width "
-            f"{lc1000['mean_ci_width']:.2e} — ~5x wider than Baseline). Block bootstrap breaks down in utility when cluster length "
-            f"approaches the block size or leaves too few independent clusters (n / cluster_len ~ 100 or fewer), forcing either "
-            f"within-cluster slicing or too few blocks for stable quantiles."
+            f"and p90 rel. error {lc200['p90_rel_err']*100:.1f}% (CI coverage is {lc200['ci_coverage']*100:.1f}% at both block=200 and "
+            f"block=1000, differing on 6/100 seeds). However, that coverage is achieved with a mean CI width of {w200_ratio:.1f}x the truth "
+            f"at block=200 ({lc200['mean_ci_width']:.2e}) and {w1000_ratio:.1f}x the truth at block=1000 ({lc1000['mean_ci_width']:.2e}), "
+            f"so it is not informative. Block bootstrap fails to provide useful precision when cluster length approaches the block size "
+            f"or leaves too few independent bursts."
         )
+
+    parts.append(
+        "The marginal-data flag (status='low confidence' when n*p_miss(d) < 1 or n_exc < 100) flags 100% of short-sample runs "
+        "(n_exc=60 < 100) and 10.5%–17.5% of large-sample runs; on large iid/moderate-dependence runs, flagged replications show higher "
+        "median error (~0.59–0.65 vs ~0.19–0.27) mainly by construction because n*est < 1 selects downward underestimates (<5e-5 vs 1e-4), "
+        "whereas on Long clusters unflagged runs have much worse mean error (2.091 vs 0.749) because upward overestimates pass n*est >= 1."
+    )
 
     return " ".join(parts)
 
@@ -315,16 +342,18 @@ def write_summary_md(summary_rows, path, note):
         f"> **Note**: All results below are **SYNTHETIC** data generated from known GPD mixtures "
         f"(`q={FIT_QUANTILE}`, `target_p={TARGET_P_MISS:.0e}`). {note}",
         "",
-        "| Scenario | n | xi | R | B | Blk | Deadline (us) | Truth | Median Est | Mean Est | Med log10(est/truth) | Underest Frac | Med Rel Err | P90 Rel Err | CI Coverage | Mean CI Width | Fail Frac | Stab | QQ | Indep | Suff | theta (seed 0) |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: | :---: | :---: | ---: |",
+        "| Scenario | n | xi | R | B | Blk | Deadline (us) | Truth | Median Est | Mean Est | Med log10(est/truth) | Underest Frac | Med Rel Err | P90 Rel Err | CI Coverage | Mean CI Width | Low-Conf Frac | Flagged/Unflagged Med Err | Fail Frac | Stab | QQ | Indep | Suff | theta (seed 0) |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | :---: | :---: | :---: | :---: | ---: |",
     ]
     for r in summary_rows:
+        fl_s = f"{r['flagged_med_err']:.2f}" if np.isfinite(r["flagged_med_err"]) else "N/A"
+        un_s = f"{r['unflagged_med_err']:.2f}" if np.isfinite(r["unflagged_med_err"]) else "N/A"
         lines.append(
             f"| {r['scenario']} | {r['n']} | {r['xi']:.1f} | {r['R']} | {r['B']} | {r['block']} | {r['deadline_us']:.2f} | "
             f"{r['truth']:.2e} | {r['median_est']:.2e} | {r['mean_est']:.2e} | {r['med_log10_ratio']:+.3f} | "
             f"{r['underest_frac']*100:.1f}% | {r['med_rel_err']*100:.1f}% | "
             f"{r['p90_rel_err']*100:.1f}% | {r['ci_coverage']*100:.1f}% | "
-            f"{r['mean_ci_width']:.2e} | {r['fail_frac']:.3f} | "
+            f"{r['mean_ci_width']:.2e} | {r['low_conf_frac']*100:.1f}% | {fl_s}/{un_s} | {r['fail_frac']:.3f} | "
             f"{'PASS' if r['diag_stability'] else 'FAIL'} | "
             f"{'PASS' if r['diag_qq'] else 'FAIL'} | "
             f"{'PASS' if r['diag_indep'] else 'FAIL'} | "

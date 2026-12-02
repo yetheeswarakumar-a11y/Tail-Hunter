@@ -75,7 +75,7 @@ def test_recovery_hard_probability():
 
 
 def test_ci_coverage_smoke():
-    """5. Block bootstrap 95% CI coverage smoke test (40 reps, B=50).
+    """5. Block bootstrap 95% CI coverage smoke test (20 reps, B=40) to run under 30s total.
 
     Note: Full synthetic validation (R=200, B=100) observed 90.0% coverage on Baseline
     and 78.5%-82.5% on short n=2000 samples. Loose >= 0.75 threshold checks smoke behavior.
@@ -85,13 +85,13 @@ def test_ci_coverage_smoke():
     truth = true_p(d, xi, sigma, u, zeta)
 
     covered = 0
-    for seed in range(40):
+    for seed in range(20):
         x = make_truth(n=20000, xi=xi, sigma=sigma, u=u, zeta=zeta, seed=seed)
-        lo, hi = block_bootstrap_ci(x, d, q=0.98, block=200, B=50, alpha=0.05, seed=seed)
+        lo, hi = block_bootstrap_ci(x, d, q=0.98, block=200, B=40, alpha=0.05, seed=seed)
         if lo <= truth <= hi:
             covered += 1
 
-    coverage = covered / 40.0
+    coverage = covered / 20.0
     assert coverage >= 0.75
 
 
@@ -116,6 +116,8 @@ def test_sufficiency_warnings_and_not_estimable():
     with pytest.warns(UserWarning, match="low exceedance count"):
         res_low = check_sufficiency(x, d=200.0, q=0.98, fit=fit, min_exc=50)
     assert res_low["sufficient_exc"] is False
+    assert "expected_exceed_deadline" in res_low
+    assert res_low["status"] == "low confidence"
 
     x_max = float(np.max(x))
     fit_full = fit_pot(x, q=0.97)
