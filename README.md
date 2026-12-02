@@ -9,8 +9,9 @@ Host-side statistical timing-evidence toolkit for a safety-critical `sensor -> s
 - `host/runner.py`: `run_mock`, `run_mock_adversarial`, and parameterized `run_real(cfg, cmd_template)` dispatcher.
 - `host/evt.py`: Peaks-over-Threshold GPD fitting (`fit_pot`), miss probability (`p_miss`), `block_bootstrap_ci`, and diagnostics (`threshold_stability`, `mean_residual_life`, `independence_diagnostics`, `gpd_qq`, `check_sufficiency`, `run_diagnostics`).
 - `host/synthetic.py`: Known-truth synthetic validation suite across 9 regimes (`results/synthetic_summary.md`).
-- `host/adversary.py`: Optuna adversary search (`TPESampler`, `CmaEsSampler`, `RandomSampler`) with winner's-curse fresh-seed & long-run EVT control (`results/adversary_summary.md`, `results/adversary_convergence.png`).
-- `host/report.py`: One-page PDF timing evidence report generator (`results/timing_evidence_mock.pdf`).
+- `host/adversary.py`: Optuna adversary search (`TPESampler`, `CmaEsSampler`, `RandomSampler`) with winner's-curse fresh-seed & long-run EVT control (`results/adversary_summary.md`, `results/adversary_convergence.png`, `results/adversary_worst_config.json`).
+- `host/mock_extrapolation.py`: 20M-sample MOCK ground-truth extrapolation test at `p_miss ~ 1e-5` (`results/mock_extrapolation.md`).
+- `host/report.py`: One-page PDF timing evidence report generator (`results/timing_evidence_mock.pdf`, titled and footered `MOCK`).
 - `host/smoke_test.py`: Quick end-to-end smoke check on `run_mock`.
 - `interface/example_config.json`: Provisional JSON config matching the host/target interface contract.
 - `linux_baseline/`: Simplified C11 POSIX safety loop (`pipe()`, `CLOCK_MONOTONIC`, `SCHED_FIFO`) and `Makefile` (source ready; not yet built/run locally).
@@ -49,11 +50,11 @@ From `results/synthetic_summary.md` (`R=200, B=100` for `n=20000` baseline/heavy
 Key findings from synthetic validation:
 - **Short-sample bias is optimistic (unsafe)**: At `n=2000` (60 exceedances), right-skewed outliers pull the mean near `1.09e-04`–`1.15e-04`, masking that **65.5%** (`Short sample`) and **61.5%** (`Short + heavy`) of individual runs underestimate the true `1.00e-04` miss probability, and CI coverage drops to `78.5%`–`82.5%`.
 - **Long clusters break estimator precision**: At `p_stay=0.995` (mean burst ~200, `theta=0.043`), `independence_diagnostics` flags `FAIL`, `p90` relative error jumps to `647.9%`, and `93.0%` coverage is only achieved with uninformative mean CI widths of `7.5x` (`block=200`) and `8.9x` (`block=1000`) the truth.
-- **Marginal-data flag limitation**: `"low confidence"` (`n * p_miss(d) < 1 or n_exc < 100`) catches 100% of `n=2000` runs, but on `n=20000` it only flags downward underestimates while missing large upward overestimates (on Long clusters, unflagged mean relative error is `2.091` vs. `0.749` flagged).
+- **Marginal-data flag limitation**: `"low confidence"` (`n * p_miss(d) < 1 or n_exc < 100`) catches 100% of `n=2000` runs, but on `n=20000` it only flags downward underestimates while missing large upward overestimates (in `results/synthetic_summary.md`, Long clusters show `0.68` flagged vs. `0.65` unflagged median relative error, and unflagged runs include `647.9%` P90 overestimation error).
 
 ## Adversary Search Results (`MOCK` Runner Only)
 
-From `results/adversary_summary.md` (`60` trials x `5` repeats, objective = `p99.9`, provisional bounds):
+From `results/adversary_summary.md` (`60` trials x `5` repeats, objective = `p99.9`, provisional bounds, **MOCK** runner):
 
 | Sampler | Repeats | Trials/Repeat | Median Best p99.9 (us) | Min Best | Max Best | Beats Random Median? |
 | --- | ---: | ---: | ---: | ---: | ---: | :---: |
@@ -61,9 +62,16 @@ From `results/adversary_summary.md` (`60` trials x `5` repeats, objective = `p99
 | CMAES | 5 | 60 | 539.88 | 490.35 | 568.65 | YES |
 | RANDOM | 5 | 60 | 477.56 | 407.18 | 519.07 | baseline |
 
-Winner's-curse control on TPE repeat 0 best (`cpu_hogs=8, hog_priority=35, flood_rate=44500, memory_mb=32`):
-- Search-time `p99.9`: `515.22 us` vs. 10 fresh seeds: `481.28 ± 40.87 us` (selection bias `+33.94 us`).
-- Long fresh run (`n=200000`): `p99.9 = 485.63 us`, `max = 2415.17 us`, EVT `P(miss > 200 us) = 5.83e-03` (`95% CI [5.48e-03, 6.13e-03]`, empirical `5.89e-03`), all 4 diagnostics `PASS`.
+Winner's-curse control on MOCK TPE repeat 0 best (`cpu_hogs=8, hog_priority=35, flood_rate=44500, memory_mb=32`, from `results/adversary_summary.md`):
+- Search-time `p99.9` (MOCK): `515.22 us` vs. 10 fresh seeds: `481.28 ± 40.87 us` (selection bias `+33.94 us`).
+- Long fresh run (`n=200000`, MOCK): `p99.9 = 485.63 us`, `max = 2415.17 us`, EVT `P(miss > 200 us) = 5.83e-03` (`95% CI [5.48e-03, 6.13e-03]`, empirical `5.89e-03`), all 4 diagnostics `PASS`.
+
+## Extrapolation Check at $p \approx 10^{-5}$ (`MOCK` Only, `results/mock_extrapolation.md`)
+
+Because `200 us` sits inside the empirical tail on the worst MOCK config, `host/mock_extrapolation.py` simulates `20,000,000` samples (`10 x 2,000,000`) to locate a true deep-tail deadline (`1974.97 us`, `P_ref = 1.0000e-05`, `200/20000000`) and tests 30 independent `n=200000` runs (`q=0.99, B=100`):
+- **Median EVT estimate**: `1.0367e-05` (`Mean: 1.1018e-05`), `median log10(est/truth) = +0.0156`, `43.3%` (`13/30`) underestimates.
+- **95% block-bootstrap CI coverage**: `93.3%` (`28/30`), mean CI width `1.3664e-05`.
+- **Why EVT is needed here**: `5/30` runs had `0` empirical exceedances above `1974.97 us` and `29/30` had `< 5` exceedances, where raw empirical counting cannot resolve `1e-5`.
 
 ## Quickstart (Windows PowerShell 5.1)
 
@@ -83,4 +91,4 @@ pytest -v -p no:cacheprovider tests
 3. **EVT extrapolation & sample-size limits**: POT fits can be optimistically biased on short samples (`n=2000`) and are flagged `"not estimable"` if the deadline exceeds `3x` the observed maximum.
 4. **Temporal dependence**: Strong burst clustering (`theta << 1`) shrinks effective tail sample size and inflates block-bootstrap intervals to `7.5x–8.9x` truth when bursts reach the block scale.
 5. **QNX instrumentation under QEMU**: Adaptive Partitioning Scheduler (APS) behavior and `tracelogger` kernel tracing may differ or be unavailable in QEMU emulation.
-6. **Provisional contract & bounded search**: Parameter ranges (`cpu_hogs 0–8`, `hog_priority 1–63`, `flood_rate 0–50000`, `memory_mb 0–256`), deadline (`200 us`), and `run_real --cmd` invocation are provisional pending confirmation with Person A; Optuna search finds worst configs within searched bounds rather than proving a formal global worst case.
+6. **Provisional contract & bounded search**: Parameter ranges (`cpu_hogs 0–8`, `hog_priority 1–63`, `flood_rate 0–50000`, `memory_mb 0–256`), deadline (`200 us`), and `run_real --cmd` invocation are provisional pending confirmation with Person A; Optuna search has only been exercised against the MOCK response surface and explores bounded stress configs rather than proving a formal global worst case on QNX.
