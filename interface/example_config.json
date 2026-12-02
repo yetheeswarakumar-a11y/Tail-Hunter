@@ -1,0 +1,9 @@
+{
+  "cpu_hogs": 3,
+  "hog_priority": 10,
+  "flood_rate": 5000,
+  "memory_mb": 64,
+  "crash_at_ms": 2000,
+  "duration_s": 30,
+  "seed": 1
+}
