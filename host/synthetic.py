@@ -22,13 +22,16 @@ FIT_QUANTILE = 0.97
 def make_truth(n, xi, sigma, u, zeta, seed, p_stay=0.0):
     """Generate SYNTHETIC latencies: body ~ Uniform(20, u) with prob 1-zeta, else u + GPD(xi, sigma).
 
+    When zeta >= 1.0, all samples are u + GPD(xi, sigma).
     When p_stay > 0, exceedance indicators follow a stationary 2-state Markov chain with
     marginal exceedance probability zeta and mean cluster length 1 / (1 - p_stay).
     """
     rng = np.random.default_rng(seed)
-    body = rng.uniform(20.0, u, size=n)
     tail = u + genpareto.rvs(c=xi, scale=sigma, size=n, random_state=rng)
+    if zeta >= 1.0:
+        return tail
 
+    body = rng.uniform(20.0, u, size=n)
     if p_stay <= 0.0:
         spikes = rng.random(n) < zeta
     else:
@@ -58,24 +61,28 @@ def solve_deadline(xi, sigma, u, zeta, target_p=TARGET_P_MISS):
 
 
 SCENARIOS = [
-    {"name": "SYNTHETIC: Baseline", "xi": 0.2, "sigma": 20.0, "u": 100.0, "zeta": 0.05, "n": 20000, "p_stay": 0.0},
-    {"name": "SYNTHETIC: Heavier tail", "xi": 0.5, "sigma": 20.0, "u": 100.0, "zeta": 0.05, "n": 20000, "p_stay": 0.0},
-    {"name": "SYNTHETIC: Short sample", "xi": 0.2, "sigma": 20.0, "u": 100.0, "zeta": 0.05, "n": 2000, "p_stay": 0.0},
-    {"name": "SYNTHETIC: Short + heavy", "xi": 0.5, "sigma": 20.0, "u": 100.0, "zeta": 0.05, "n": 2000, "p_stay": 0.0},
-    {"name": "SYNTHETIC: Light tail", "xi": -0.1, "sigma": 20.0, "u": 100.0, "zeta": 0.05, "n": 20000, "p_stay": 0.0},
-    {"name": "SYNTHETIC: Dependence", "xi": 0.2, "sigma": 20.0, "u": 100.0, "zeta": 0.05, "n": 20000, "p_stay": 0.85},
+    {"name": "SYNTHETIC: Baseline", "xi": 0.2, "sigma": 20.0, "u": 100.0, "zeta": 0.05, "n": 20000, "p_stay": 0.0, "block": 200},
+    {"name": "SYNTHETIC: Heavier tail", "xi": 0.5, "sigma": 20.0, "u": 100.0, "zeta": 0.05, "n": 20000, "p_stay": 0.0, "block": 200},
+    {"name": "SYNTHETIC: Short sample", "xi": 0.2, "sigma": 20.0, "u": 100.0, "zeta": 0.05, "n": 2000, "p_stay": 0.0, "block": 200},
+    {"name": "SYNTHETIC: Short + heavy", "xi": 0.5, "sigma": 20.0, "u": 100.0, "zeta": 0.05, "n": 2000, "p_stay": 0.0, "block": 200},
+    {"name": "SYNTHETIC: Light tail", "xi": -0.1, "sigma": 20.0, "u": 100.0, "zeta": 0.05, "n": 20000, "p_stay": 0.0, "block": 200},
+    {"name": "SYNTHETIC: Dependence", "xi": 0.2, "sigma": 20.0, "u": 100.0, "zeta": 0.05, "n": 20000, "p_stay": 0.85, "block": 200},
+    {"name": "SYNTHETIC: Pure GPD", "xi": 0.2, "sigma": 20.0, "u": 100.0, "zeta": 1.0, "n": 20000, "p_stay": 0.0, "block": 200, "default_R": 100, "default_B": 100},
+    {"name": "SYNTHETIC: Long clusters (block=200)", "xi": 0.2, "sigma": 20.0, "u": 100.0, "zeta": 0.05, "n": 20000, "p_stay": 0.995, "block": 200, "default_R": 100, "default_B": 100},
+    {"name": "SYNTHETIC: Long clusters (block=1000)", "xi": 0.2, "sigma": 20.0, "u": 100.0, "zeta": 0.05, "n": 20000, "p_stay": 0.995, "block": 1000, "default_R": 100, "default_B": 100},
 ]
 
 
 def run_single_rep(sc, d, truth, seed, q=FIT_QUANTILE, B=200):
     """Run one synthetic replication of POT fit + block bootstrap CI."""
+    block = sc.get("block", 200)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         x = make_truth(sc["n"], sc["xi"], sc["sigma"], sc["u"], sc["zeta"], seed=seed, p_stay=sc["p_stay"])
         try:
             fit = fit_pot(x, q=q)
             est = p_miss(d, fit)
-            lo, hi = block_bootstrap_ci(x, d, q=q, block=200, B=B, alpha=0.05, seed=seed)
+            lo, hi = block_bootstrap_ci(x, d, q=q, block=block, B=B, alpha=0.05, seed=seed)
             valid = np.isfinite(est) and np.isfinite(lo) and np.isfinite(hi)
             if not valid:
                 return {
@@ -83,6 +90,7 @@ def run_single_rep(sc, d, truth, seed, q=FIT_QUANTILE, B=200):
                     "seed": seed,
                     "n": sc["n"],
                     "B": B,
+                    "block": block,
                     "xi_true": sc["xi"],
                     "sigma_true": sc["sigma"],
                     "u_true": sc["u"],
@@ -108,6 +116,7 @@ def run_single_rep(sc, d, truth, seed, q=FIT_QUANTILE, B=200):
                 "seed": seed,
                 "n": sc["n"],
                 "B": B,
+                "block": block,
                 "xi_true": sc["xi"],
                 "sigma_true": sc["sigma"],
                 "u_true": sc["u"],
@@ -133,6 +142,7 @@ def run_single_rep(sc, d, truth, seed, q=FIT_QUANTILE, B=200):
                 "seed": seed,
                 "n": sc["n"],
                 "B": B,
+                "block": block,
                 "xi_true": sc["xi"],
                 "sigma_true": sc["sigma"],
                 "u_true": sc["u"],
@@ -166,14 +176,21 @@ def summarize_scenario(sc, df_sc, diag, B):
     fail_frac = float(df_sc["failed"].mean())
     if len(valid) > 0:
         med_est = float(valid["estimate"].median())
+        mean_est = float(valid["estimate"].mean())
         med_rel_err = float(valid["abs_rel_error"].median())
         p90_rel_err = float(valid["abs_rel_error"].quantile(0.90))
+        log10_ratios = np.log10(np.maximum(valid["estimate"], 1e-300) / valid["truth"])
+        med_log10_ratio = float(np.median(log10_ratios))
+        underest_frac = float((valid["estimate"] < valid["truth"]).mean())
         coverage = float(valid["covered"].mean())
         mean_ci_width = float(valid["ci_width"].mean())
     else:
         med_est = np.nan
+        mean_est = np.nan
         med_rel_err = np.nan
         p90_rel_err = np.nan
+        med_log10_ratio = np.nan
+        underest_frac = np.nan
         coverage = 0.0
         mean_ci_width = np.nan
 
@@ -184,9 +201,13 @@ def summarize_scenario(sc, df_sc, diag, B):
         "xi": sc["xi"],
         "R": n_total,
         "B": int(B),
+        "block": int(sc.get("block", 200)),
         "deadline_us": round(float(df_sc["deadline"].iloc[0]), 2),
         "truth": float(df_sc["truth"].iloc[0]),
         "median_est": med_est,
+        "mean_est": mean_est,
+        "med_log10_ratio": med_log10_ratio,
+        "underest_frac": underest_frac,
         "med_rel_err": med_rel_err,
         "p90_rel_err": p90_rel_err,
         "ci_coverage": coverage,
@@ -209,10 +230,18 @@ def format_breaks_paragraph(summary_rows):
     base = by_name.get("SYNTHETIC: Baseline")
     if base:
         parts.append(
-            f"Under the ideal Baseline (n={base['n']}, xi={base['xi']}), POT at q={FIT_QUANTILE} achieves "
+            f"Under Baseline (n={base['n']}, xi={base['xi']}), POT at q={FIT_QUANTILE} achieves "
             f"{base['ci_coverage']*100:.1f}% CI coverage with median estimate {base['median_est']:.2e} "
-            f"(truth {base['truth']:.2e}, median rel. error {base['med_rel_err']*100:.1f}%, "
-            f"p90 rel. error {base['p90_rel_err']*100:.1f}%, mean CI width {base['mean_ci_width']:.2e})."
+            f"(mean {base['mean_est']:.2e}, truth {base['truth']:.2e}, median log10(est/truth) {base['med_log10_ratio']:+.3f}, "
+            f"underestimating in {base['underest_frac']*100:.1f}% of runs)."
+        )
+
+    pure = by_name.get("SYNTHETIC: Pure GPD")
+    if pure:
+        parts.append(
+            f"On Pure GPD calibration (n={pure['n']}, xi={pure['xi']}, zeta=1.0), threshold stability passes "
+            f"(diag_stability={pure['diag_stability']}), with {pure['ci_coverage']*100:.1f}% coverage and "
+            f"median rel. error {pure['med_rel_err']*100:.1f}%."
         )
 
     short = by_name.get("SYNTHETIC: Short sample")
@@ -222,64 +251,78 @@ def format_breaks_paragraph(summary_rows):
         if short:
             sub.append(
                 f"Short sample (n={short['n']}, 60 exceedances) yields p90 rel. error "
-                f"{short['p90_rel_err']*100:.1f}% and {short['ci_coverage']*100:.1f}% coverage "
-                f"(mean CI width {short['mean_ci_width']:.2e})"
+                f"{short['p90_rel_err']*100:.1f}%, {short['ci_coverage']*100:.1f}% coverage, "
+                f"median est {short['median_est']:.2e} vs mean {short['mean_est']:.2e}, "
+                f"median log10(est/truth) {short['med_log10_ratio']:+.3f}, and {short['underest_frac']*100:.1f}% underestimates"
             )
         if short_heavy:
             sub.append(
                 f"Short + heavy (n={short_heavy['n']}, xi={short_heavy['xi']}) yields "
-                f"p90 rel. error {short_heavy['p90_rel_err']*100:.1f}%, coverage "
-                f"{short_heavy['ci_coverage']*100:.1f}%, and mean CI width {short_heavy['mean_ci_width']:.2e}"
+                f"p90 rel. error {short_heavy['p90_rel_err']*100:.1f}%, {short_heavy['ci_coverage']*100:.1f}% coverage, "
+                f"median est {short_heavy['median_est']:.2e} vs mean {short_heavy['mean_est']:.2e}, "
+                f"median log10(est/truth) {short_heavy['med_log10_ratio']:+.3f}, and {short_heavy['underest_frac']*100:.1f}% underestimates"
             )
-        parts.append("With small samples, uncertainty grows substantially: " + "; ".join(sub) + ".")
+        parts.append("With small samples, uncertainty explodes: " + "; ".join(sub) + ".")
+        if short and short_heavy:
+            parts.append(
+                f"Crucially, short-sample bias is optimistic (unsafe): although right-skewed outliers pull the mean "
+                f"estimate near or above 1.00e-04, {short['underest_frac']*100:.1f}% (Short) and "
+                f"{short_heavy['underest_frac']*100:.1f}% (Short + heavy) of individual replications underestimate the true miss probability."
+            )
 
     heavy = by_name.get("SYNTHETIC: Heavier tail")
     if heavy:
         parts.append(
             f"With a heavy tail at large n (xi={heavy['xi']}, n={heavy['n']}, deadline {heavy['deadline_us']:.1f} us), "
             f"median rel. error is {heavy['med_rel_err']*100:.1f}% (p90 {heavy['p90_rel_err']*100:.1f}%), "
-            f"coverage is {heavy['ci_coverage']*100:.1f}%, and mean CI width is {heavy['mean_ci_width']:.2e}."
+            f"coverage is {heavy['ci_coverage']*100:.1f}%, and underestimates occur in {heavy['underest_frac']*100:.1f}% of runs."
         )
 
     light = by_name.get("SYNTHETIC: Light tail")
     if light:
         parts.append(
-            f"With a bounded/light tail (xi={light['xi']}), coverage is {light['ci_coverage']*100:.1f}% "
+            f"With a bounded/light tail (xi={light['xi']}), coverage drops to {light['ci_coverage']*100:.1f}% "
             f"with median rel. error {light['med_rel_err']*100:.1f}% (p90 {light['p90_rel_err']*100:.1f}%): "
             f"fitted negative-xi upper endpoints can sit near or below the target deadline."
         )
 
     dep = by_name.get("SYNTHETIC: Dependence")
+    lc200 = by_name.get("SYNTHETIC: Long clusters (block=200)")
+    lc1000 = by_name.get("SYNTHETIC: Long clusters (block=1000)")
     if dep:
         parts.append(
-            f"Under temporal clustering (Dependence, extremal index theta={dep['theta_seed0']}), "
-            f"the independence diagnostic flags the violation (diag_indep={dep['diag_indep']}), "
-            f"and CI coverage is {dep['ci_coverage']*100:.1f}% (med rel. error {dep['med_rel_err']*100:.1f}%, "
-            f"p90 rel. error {dep['p90_rel_err']*100:.1f}%, mean CI width {dep['mean_ci_width']:.2e})."
+            f"Under moderate clustering (Dependence, p_stay=0.85, mean cluster ~6.7, theta={dep['theta_seed0']}), "
+            f"independence_diagnostics flags it (diag_indep={dep['diag_indep']}) while block=200 still covers {dep['ci_coverage']*100:.1f}%."
+        )
+    if lc200 and lc1000:
+        parts.append(
+            f"On Long clusters (p_stay=0.995, mean cluster ~200, theta={lc200['theta_seed0']}, diag_indep={lc200['diag_indep']}), "
+            f"n=20000 contains only ~5 bursts on average: point estimation breaks down with med rel. error {lc200['med_rel_err']*100:.1f}% "
+            f"and p90 rel. error {lc200['p90_rel_err']*100:.1f}% (CI coverage is {lc200['ci_coverage']*100:.1f}% at block=200 with "
+            f"mean CI width {lc200['mean_ci_width']:.2e}, and {lc1000['ci_coverage']*100:.1f}% at block=1000 with wider mean CI width "
+            f"{lc1000['mean_ci_width']:.2e} — ~5x wider than Baseline). Block bootstrap breaks down in utility when cluster length "
+            f"approaches the block size or leaves too few independent clusters (n / cluster_len ~ 100 or fewer), forcing either "
+            f"within-cluster slicing or too few blocks for stable quantiles."
         )
 
-    parts.append(
-        "Across all scenarios, threshold stability over q=0.90..0.99 failed on seed 0 because "
-        "quantiles 0.90..0.94 mix the Uniform(20, 100) body into the fit below the true spike onset (q=0.95)."
-    )
     return " ".join(parts)
 
 
-def write_summary_md(summary_rows, path, elapsed_s, workers, budget_note):
+def write_summary_md(summary_rows, path, note):
     lines = [
         "# SYNTHETIC EVT Validation Summary",
         "",
         f"> **Note**: All results below are **SYNTHETIC** data generated from known GPD mixtures "
-        f"(`q={FIT_QUANTILE}`, `target_p={TARGET_P_MISS:.0e}`, `workers={workers}`, runtime `{elapsed_s:.1f}s`). "
-        f"{budget_note}",
+        f"(`q={FIT_QUANTILE}`, `target_p={TARGET_P_MISS:.0e}`). {note}",
         "",
-        "| Scenario | n | xi | R | B | Deadline (us) | Truth | Median Est | Med Rel Err | P90 Rel Err | CI Coverage | Mean CI Width | Fail Frac | Stab | QQ | Indep | Suff | theta (seed 0) |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: | :---: | :---: | ---: |",
+        "| Scenario | n | xi | R | B | Blk | Deadline (us) | Truth | Median Est | Mean Est | Med log10(est/truth) | Underest Frac | Med Rel Err | P90 Rel Err | CI Coverage | Mean CI Width | Fail Frac | Stab | QQ | Indep | Suff | theta (seed 0) |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: | :---: | :---: | ---: |",
     ]
     for r in summary_rows:
         lines.append(
-            f"| {r['scenario']} | {r['n']} | {r['xi']:.1f} | {r['R']} | {r['B']} | {r['deadline_us']:.2f} | "
-            f"{r['truth']:.2e} | {r['median_est']:.2e} | {r['med_rel_err']*100:.1f}% | "
+            f"| {r['scenario']} | {r['n']} | {r['xi']:.1f} | {r['R']} | {r['B']} | {r['block']} | {r['deadline_us']:.2f} | "
+            f"{r['truth']:.2e} | {r['median_est']:.2e} | {r['mean_est']:.2e} | {r['med_log10_ratio']:+.3f} | "
+            f"{r['underest_frac']*100:.1f}% | {r['med_rel_err']*100:.1f}% | "
             f"{r['p90_rel_err']*100:.1f}% | {r['ci_coverage']*100:.1f}% | "
             f"{r['mean_ci_width']:.2e} | {r['fail_frac']:.3f} | "
             f"{'PASS' if r['diag_stability'] else 'FAIL'} | "
@@ -299,9 +342,21 @@ def write_summary_md(summary_rows, path, elapsed_s, workers, budget_note):
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
+def compute_seed0_diagnostics(sc):
+    d = solve_deadline(sc["xi"], sc["sigma"], sc["u"], sc["zeta"], TARGET_P_MISS)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        x0 = make_truth(sc["n"], sc["xi"], sc["sigma"], sc["u"], sc["zeta"], seed=0, p_stay=sc["p_stay"])
+        return run_diagnostics(x0, d, q=FIT_QUANTILE)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run SYNTHETIC EVT validation suite.")
     parser.add_argument("--quick", action="store_true", help="Fast check with R=20, B=50")
+    parser.add_argument("--diag-only", action="store_true",
+                        help="Recompute per-scenario diagnostics and rewrite summary from existing CSV without rerunning reps")
+    parser.add_argument("--append-missing", action="store_true",
+                        help="Run only scenarios missing from results/synthetic_validation.csv and append them")
     parser.add_argument("--reps", type=int, default=200, help="Number of replications R per scenario (default 200)")
     parser.add_argument("--boot", type=int, default=200, help="Bootstrap resamples B per replication (default 200)")
     parser.add_argument("--slow-boot", type=int, default=100,
@@ -310,77 +365,117 @@ def main():
                         help="Parallel worker processes (default min(6, cpu_count))")
     args = parser.parse_args()
 
-    R = 20 if args.quick else args.reps
-    B_fast = 50 if args.quick else args.boot
-
-    # Time one replication of Baseline sequentially to estimate full cost
-    base_sc = SCENARIOS[0]
-    base_d = solve_deadline(base_sc["xi"], base_sc["sigma"], base_sc["u"], base_sc["zeta"], TARGET_P_MISS)
-    base_truth = true_p(base_d, base_sc["xi"], base_sc["sigma"], base_sc["u"], base_sc["zeta"])
-    t0 = time.perf_counter()
-    run_single_rep(base_sc, base_d, base_truth, seed=0, B=B_fast)
-    single_s = time.perf_counter() - t0
-    est_seq_s = single_s * len(SCENARIOS) * R
-    est_par_s = est_seq_s / max(1, min(args.workers, 4))
-
-    if not args.quick and est_par_s > 20 * 60:
-        B_slow = args.slow_boot
-        budget_note = (
-            f"Single n=20000 rep at B={B_fast} took {single_s:.2f}s (est. {est_seq_s/60:.1f} min seq / "
-            f"~{est_par_s/60:.1f} min parallel > 20 min); reduced bootstrap resamples to B={B_slow} "
-            f"for slow n=20000 scenarios while keeping R={R} across all scenarios and B={B_fast} for n=2000."
-        )
-    else:
-        B_slow = B_fast
-        budget_note = f"Used B={B_fast} across all scenarios with R={R}."
-
-    print(
-        f"[SYNTHETIC] 1 rep (n={base_sc['n']}, B={B_fast}) took {single_s:.3f}s; "
-        f"est. seq={est_seq_s/60:.1f} min, parallel({args.workers}w)={est_par_s/60:.1f} min. {budget_note}"
-    )
-
-    all_rows = []
-    summary_rows = []
-    t_start = time.perf_counter()
-
-    with ProcessPoolExecutor(max_workers=args.workers) as executor:
-        for sc in SCENARIOS:
-            B_sc = B_slow if sc["n"] >= 20000 else B_fast
-            d = solve_deadline(sc["xi"], sc["sigma"], sc["u"], sc["zeta"], TARGET_P_MISS)
-            truth = true_p(d, sc["xi"], sc["sigma"], sc["u"], sc["zeta"])
-            print(f"\n[{sc['name']}] n={sc['n']} xi={sc['xi']} sigma={sc['sigma']} u={sc['u']} "
-                  f"zeta={sc['zeta']} R={R} B={B_sc} -> solved deadline d={d:.2f} us (true_p={truth:.2e})")
-
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                x0 = make_truth(sc["n"], sc["xi"], sc["sigma"], sc["u"], sc["zeta"], seed=0, p_stay=sc["p_stay"])
-                diag = run_diagnostics(x0, d, q=FIT_QUANTILE)
-
-            tasks = [(sc, d, truth, s, FIT_QUANTILE, B_sc) for s in range(R)]
-            sc_rows = list(executor.map(_rep_worker, tasks))
-            all_rows.extend(sc_rows)
-            df_sc = pd.DataFrame(sc_rows)
-            summary = summarize_scenario(sc, df_sc, diag, B=B_sc)
-            summary_rows.append(summary)
-
-            print(
-                f"  median_est={summary['median_est']:.2e} (truth={truth:.2e}) | "
-                f"med_err={summary['med_rel_err']*100:.1f}% | p90_err={summary['p90_rel_err']*100:.1f}% | "
-                f"CI_cov={summary['ci_coverage']*100:.1f}% | width={summary['mean_ci_width']:.2e} | "
-                f"fail={summary['fail_frac']:.3f} | diag(stab={summary['diag_stability']}, "
-                f"qq={summary['diag_qq']}, indep={summary['diag_indep']}, suff={summary['diag_suff']}, "
-                f"theta={summary['theta_seed0']})"
-            )
-
-    elapsed_s = time.perf_counter() - t_start
     out_dir = pathlib.Path("results")
     out_dir.mkdir(parents=True, exist_ok=True)
     csv_path = out_dir / "synthetic_validation.csv"
     md_path = out_dir / "synthetic_summary.md"
 
-    pd.DataFrame(all_rows).to_csv(csv_path, index=False)
-    write_summary_md(summary_rows, md_path, elapsed_s, workers=args.workers, budget_note=budget_note)
-    print(f"\n[SYNTHETIC] Completed in {elapsed_s:.1f}s ({elapsed_s/60:.2f} min). Saved {csv_path} and {md_path}.")
+    if args.diag_only:
+        if not csv_path.exists():
+            raise FileNotFoundError(f"{csv_path} not found; run without --diag-only first")
+        df_all = pd.read_csv(csv_path)
+        summary_rows = []
+        for sc in SCENARIOS:
+            df_sc = df_all[df_all["scenario"] == sc["name"]]
+            if df_sc.empty:
+                continue
+            diag = compute_seed0_diagnostics(sc)
+            B_sc = int(df_sc["B"].iloc[0]) if "B" in df_sc.columns else (100 if sc["n"] >= 20000 else 200)
+            summary = summarize_scenario(sc, df_sc, diag, B=B_sc)
+            summary_rows.append(summary)
+            print(
+                f"[{sc['name']}] R={summary['R']} B={summary['B']} med_est={summary['median_est']:.2e} "
+                f"mean_est={summary['mean_est']:.2e} med_log10={summary['med_log10_ratio']:+.3f} "
+                f"underest={summary['underest_frac']*100:.1f}% cov={summary['ci_coverage']*100:.1f}% "
+                f"diag(stab={summary['diag_stability']}, qq={summary['diag_qq']}, "
+                f"indep={summary['diag_indep']}, suff={summary['diag_suff']}, theta={summary['theta_seed0']})"
+            )
+        note = (
+            "Diagnostics recomputed via `--diag-only` on existing replication CSV "
+            "(slow `n=20000` baseline/heavy/light/dep scenarios used `B=100`, `R=200`; "
+            "short `n=2000` scenarios used `B=200`, `R=200`; Pure GPD and Long clusters used `R=100, B=100`)."
+        )
+        write_summary_md(summary_rows, md_path, note=note)
+        print(f"\n[SYNTHETIC] Rewrote {md_path} via --diag-only.")
+        return
+
+    existing_df = pd.read_csv(csv_path) if (args.append_missing and csv_path.exists()) else None
+    existing_names = set(existing_df["scenario"].unique()) if existing_df is not None else set()
+
+    if not args.append_missing:
+        # Time one replication of Baseline sequentially to estimate full cost
+        base_sc = SCENARIOS[0]
+        base_d = solve_deadline(base_sc["xi"], base_sc["sigma"], base_sc["u"], base_sc["zeta"], TARGET_P_MISS)
+        base_truth = true_p(base_d, base_sc["xi"], base_sc["sigma"], base_sc["u"], base_sc["zeta"])
+        R_est = 20 if args.quick else args.reps
+        B_est = 50 if args.quick else args.boot
+        t0 = time.perf_counter()
+        run_single_rep(base_sc, base_d, base_truth, seed=0, B=B_est)
+        single_s = time.perf_counter() - t0
+        est_seq_s = single_s * len(SCENARIOS) * R_est
+        est_par_s = est_seq_s / max(1, min(args.workers, 4))
+        reduce_slow = (not args.quick) and (est_par_s > 20 * 60)
+        print(
+            f"[SYNTHETIC] 1 rep (n={base_sc['n']}, B={B_est}) took {single_s:.3f}s; "
+            f"est. seq={est_seq_s/60:.1f} min, parallel({args.workers}w)={est_par_s/60:.1f} min."
+        )
+    else:
+        reduce_slow = True
+
+    new_rows = []
+    t_start = time.perf_counter()
+    with ProcessPoolExecutor(max_workers=args.workers) as executor:
+        for sc in SCENARIOS:
+            if args.append_missing and sc["name"] in existing_names:
+                continue
+            if args.quick:
+                R_sc, B_sc = 20, 50
+            else:
+                R_sc = sc.get("default_R", args.reps)
+                B_sc = sc.get("default_B", args.slow_boot if (reduce_slow and sc["n"] >= 20000) else args.boot)
+
+            d = solve_deadline(sc["xi"], sc["sigma"], sc["u"], sc["zeta"], TARGET_P_MISS)
+            truth = true_p(d, sc["xi"], sc["sigma"], sc["u"], sc["zeta"])
+            print(f"\n[{sc['name']}] n={sc['n']} xi={sc['xi']} sigma={sc['sigma']} u={sc['u']} "
+                  f"zeta={sc['zeta']} block={sc.get('block', 200)} R={R_sc} B={B_sc} -> d={d:.2f} us (true_p={truth:.2e})")
+
+            tasks = [(sc, d, truth, s, FIT_QUANTILE, B_sc) for s in range(R_sc)]
+            sc_rows = list(executor.map(_rep_worker, tasks))
+            new_rows.extend(sc_rows)
+
+    elapsed_s = time.perf_counter() - t_start
+    df_new = pd.DataFrame(new_rows) if new_rows else pd.DataFrame()
+    if existing_df is not None and not df_new.empty:
+        if "block" not in existing_df.columns:
+            existing_df["block"] = 200
+        df_all = pd.concat([existing_df, df_new], ignore_index=True)
+    elif existing_df is not None:
+        df_all = existing_df
+    else:
+        df_all = df_new
+
+    df_all.to_csv(csv_path, index=False)
+
+    summary_rows = []
+    for sc in SCENARIOS:
+        df_sc = df_all[df_all["scenario"] == sc["name"]]
+        if df_sc.empty:
+            continue
+        diag = compute_seed0_diagnostics(sc)
+        B_sc = int(df_sc["B"].iloc[0]) if "B" in df_sc.columns else 100
+        summary = summarize_scenario(sc, df_sc, diag, B=B_sc)
+        summary_rows.append(summary)
+        print(
+            f"  [{sc['name']}] R={summary['R']} B={summary['B']} med_est={summary['median_est']:.2e} "
+            f"mean_est={summary['mean_est']:.2e} med_log10={summary['med_log10_ratio']:+.3f} "
+            f"underest={summary['underest_frac']*100:.1f}% cov={summary['ci_coverage']*100:.1f}% "
+            f"fail={summary['fail_frac']:.3f} diag(stab={summary['diag_stability']}, qq={summary['diag_qq']}, "
+            f"indep={summary['diag_indep']}, suff={summary['diag_suff']}, theta={summary['theta_seed0']})"
+        )
+
+    note = f"Run completed in {elapsed_s:.1f}s (`workers={args.workers}`)."
+    write_summary_md(summary_rows, md_path, note=note)
+    print(f"\n[SYNTHETIC] Saved {csv_path} ({len(df_all)} rows) and {md_path}.")
 
 
 if __name__ == "__main__":

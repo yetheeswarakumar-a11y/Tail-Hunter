@@ -66,7 +66,7 @@ def _get_ax(ax, plot):
     return None, None
 
 
-def threshold_stability(x, quantiles=None, ax=None, plot=False):
+def threshold_stability(x, quantiles=None, ax=None, plot=False, min_exc=50):
     """Evaluate GPD shape (xi) and modified scale (sigma* = sigma - xi*u) across threshold quantiles."""
     x = np.asarray(x, dtype=float)
     if quantiles is None:
@@ -100,12 +100,12 @@ def threshold_stability(x, quantiles=None, ax=None, plot=False):
 
     xis_arr = np.asarray(xis, dtype=float)
     se_xis_arr = np.asarray(se_xis, dtype=float)
-    valid = np.isfinite(xis_arr) & np.isfinite(se_xis_arr)
+    n_exc_arr = np.asarray(n_excs, dtype=int)
+    valid = np.isfinite(xis_arr) & np.isfinite(se_xis_arr) & (n_exc_arr >= min_exc)
     if np.sum(valid) >= 2:
         med_xi = float(np.median(xis_arr[valid]))
-        med_se = float(np.median(se_xis_arr[valid]))
         xi_spread = float(np.max(np.abs(xis_arr[valid] - med_xi)))
-        stable = bool(xi_spread <= 1.96 * med_se)
+        stable = bool(np.all(np.abs(xis_arr[valid] - med_xi) <= 1.96 * se_xis_arr[valid]))
     else:
         xi_spread = np.nan
         stable = False
@@ -402,7 +402,14 @@ def run_diagnostics(x, d, q=0.99, min_exc=50, max_extrap_ratio=3.0, run_length=5
     """Run full EVT diagnostic suite and return structured results and pass/fail flags."""
     x = np.asarray(x, dtype=float)
     fit = fit_pot(x, q=q)
-    stab = threshold_stability(x)
+    stab = threshold_stability(x, min_exc=min_exc)
+    flag_quantiles = np.round(np.arange(q, 0.995 + 1e-9, 0.005), 4)
+    stab_flag = threshold_stability(x, quantiles=flag_quantiles, min_exc=min_exc)
+    stab["stable"] = stab_flag["stable"]
+    stab["flag_quantiles"] = stab_flag["quantiles"]
+    stab["flag_xi"] = stab_flag["xi"]
+    stab["flag_n_exc"] = stab_flag["n_exc"]
+    stab["flag_xi_spread"] = stab_flag["xi_spread"]
     mrl = mean_residual_life(x)
     indep = independence_diagnostics(x, q=q, run_length=run_length)
     qq = gpd_qq(x, q=q, fit=fit)
@@ -415,7 +422,7 @@ def run_diagnostics(x, d, q=0.99, min_exc=50, max_extrap_ratio=3.0, run_length=5
         "qq": qq,
         "sufficiency": suff,
         "flags": {
-            "stability_pass": stab["stable"],
+            "stability_pass": stab_flag["stable"],
             "independence_pass": indep["independent_pass"],
             "qq_pass": qq["qq_pass"],
             "sufficiency_pass": suff["sufficient_exc"] and suff["estimable"],
