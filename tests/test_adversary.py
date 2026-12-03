@@ -1,4 +1,5 @@
 import pathlib
+import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
@@ -6,7 +7,14 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import numpy as np
 import pytest
 
-from host.adversary import FIXED_CONFIG, SEARCH_SPACE, evaluate_config, run_single_study
+from host.adversary import (
+    FIXED_CONFIG,
+    SEARCH_SPACE,
+    check_real_budget,
+    evaluate_config,
+    resolve_plan,
+    run_single_study,
+)
 from host.runner import run_mock_adversarial
 
 
@@ -58,3 +66,32 @@ def test_real_mode_requires_cmd():
     cfg = {"cpu_hogs": 1, "hog_priority": 10, "flood_rate": 0, "memory_mb": 0, "crash_at_ms": 2000, "duration_s": 30, "seed": 0}
     with pytest.raises(ValueError, match="--cmd"):
         evaluate_config(cfg, mode="real", cmd_template=None)
+
+
+def test_real_mode_budget_guard_and_plan_real():
+    """Budget guard refuses > max_minutes unless --force; --plan real selects TPE(40) + Random(40)."""
+    samplers, n_trials, n_repeats = resolve_plan("real")
+    assert samplers == ("tpe", "random")
+    assert n_trials == 40
+    assert n_repeats == 1
+
+    with pytest.raises(ValueError, match="Refusing to start"):
+        check_real_budget(n_trials=120, duration_s=30, overhead_s=10.0, max_minutes=60.0, force=False)
+
+    msg, est_min = check_real_budget(n_trials=120, duration_s=30, overhead_s=10.0, max_minutes=60.0, force=True)
+    assert est_min == pytest.approx(80.0)
+    assert "80.0 min" in msg
+
+    proc = subprocess.run(
+        [
+            sys.executable, "host/adversary.py",
+            "--mode", "real",
+            "--cmd", "echo unused",
+            "--trials", "120",
+            "--max-minutes", "60",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 1
+    assert "Refusing to start" in proc.stderr

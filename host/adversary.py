@@ -242,7 +242,7 @@ def write_adversary_summary(all_dfs, wc, out_path, mode_label, n_trials, n_repea
         "| Sampler | Repeats | Trials/Repeat | Median Best p99.9 (us) | Min Best | Max Best | Beats Random Median? |",
         "| --- | ---: | ---: | ---: | ---: | ---: | :---: |",
     ]
-    for s in ("tpe", "cmaes", "random"):
+    for s in all_dfs:
         vals = bests[s]
         med = float(np.median(vals))
         beats = "baseline" if s == "random" else ("YES" if med > rand_med else "NO")
@@ -273,11 +273,43 @@ def write_adversary_summary(all_dfs, wc, out_path, mode_label, n_trials, n_repea
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
 
+def resolve_plan(plan, quick=False, trials=60, repeats=5):
+    """Resolve (samplers, n_trials, n_repeats) for the requested execution plan."""
+    if plan == "real":
+        return ("tpe", "random"), 40, 1
+    n_trials = 20 if quick else trials
+    n_repeats = 2 if quick else repeats
+    return ("tpe", "cmaes", "random"), n_trials, n_repeats
+
+
+def check_real_budget(n_trials, duration_s, overhead_s, max_minutes, force=False):
+    """Estimate wall time per sampler run = trials * (duration_s + overhead_s); refuse if > max_minutes."""
+    est_s = float(n_trials) * (float(duration_s) + float(overhead_s))
+    est_min = est_s / 60.0
+    msg = (
+        f"[REAL BUDGET] Estimated wall time per sampler run: "
+        f"{n_trials} x ({duration_s}s + {overhead_s:.1f}s) = {est_s:.0f}s ({est_min:.1f} min) "
+        f"| limit={max_minutes:.1f} min"
+    )
+    if est_min > max_minutes and not force:
+        raise ValueError(
+            f"{msg} -> Refusing to start: exceeds --max-minutes {max_minutes:.1f} (pass --force to override)."
+        )
+    return msg, est_min
+
+
 def main():
     parser = argparse.ArgumentParser(description="Optuna adversary search over fault-injection parameters.")
     parser.add_argument("--quick", action="store_true", help="Fast check: 2 repeats, 20 trials")
     parser.add_argument("--trials", type=int, default=60, help="Trials per repeat (default 60)")
     parser.add_argument("--repeats", type=int, default=5, help="Repeats per sampler (default 5)")
+    parser.add_argument("--plan", choices=["default", "real"], default="default",
+                        help="Execution plan: 'real' runs TPE(40) + Random(40) + 10 fresh + 1 long")
+    parser.add_argument("--overhead-s", type=float, default=10.0,
+                        help="Per-run overhead seconds for real-mode wall-time estimate (default 10)")
+    parser.add_argument("--max-minutes", type=float, default=60.0,
+                        help="Refuse real-mode start if estimated sampler run exceeds this (default 60)")
+    parser.add_argument("--force", action="store_true", help="Override real-mode budget guard")
     parser.add_argument("--deadline", type=float, default=200.0, help="Provisional deadline in us (default 200.0)")
     parser.add_argument("--mode", choices=["mock", "real"], default="mock", help="Runner mode (default mock)")
     parser.add_argument("--cmd", type=str, default=None, help="Command template for real mode ({cfg} and {out})")
@@ -287,14 +319,30 @@ def main():
     if args.mode == "real" and not args.cmd:
         raise ValueError("--mode real requires --cmd with {cfg} and {out} placeholders (not guessing target invocation).")
 
-    n_trials = 20 if args.quick else args.trials
-    n_repeats = 2 if args.quick else args.repeats
+    samplers, n_trials, n_repeats = resolve_plan(
+        args.plan, quick=args.quick, trials=args.trials, repeats=args.repeats
+    )
+
+    if args.mode == "real":
+        try:
+            budget_msg, _ = check_real_budget(
+                n_trials=n_trials,
+                duration_s=FIXED_CONFIG["duration_s"],
+                overhead_s=args.overhead_s,
+                max_minutes=args.max_minutes,
+                force=args.force,
+            )
+            print(budget_msg)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            sys.exit(1)
+
     mode_label = "MOCK" if args.mode == "mock" else "REAL"
     out_dir = pathlib.Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     all_dfs = {}
-    for sname in ("tpe", "cmaes", "random"):
+    for sname in samplers:
         dfs = []
         for r in range(n_repeats):
             _, df = run_single_study(
