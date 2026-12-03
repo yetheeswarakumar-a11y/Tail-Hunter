@@ -20,6 +20,7 @@ try:
         run_diagnostics,
         threshold_stability,
     )
+    from host.runner import run_real
 except ModuleNotFoundError:
     from evt import (
         block_bootstrap_ci,
@@ -29,6 +30,7 @@ except ModuleNotFoundError:
         run_diagnostics,
         threshold_stability,
     )
+    from runner import run_real
 
 
 WHAT_THIS_DOES_NOT_SHOW = [
@@ -224,20 +226,44 @@ def generate_report(
     }
 
 
+def _resolve_summary(latencies_path, summary_arg):
+    if summary_arg:
+        sp = pathlib.Path(summary_arg)
+        return json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else None
+    lp = pathlib.Path(latencies_path)
+    candidates = []
+    if lp.name.endswith("_latencies.csv"):
+        candidates.append(lp.with_name(lp.name.replace("_latencies.csv", "_summary.json")))
+    candidates.append(lp.with_name("summary.json"))
+    for cand in candidates:
+        if cand.exists():
+            return json.loads(cand.read_text(encoding="utf-8"))
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description="Generate one-page PDF timing evidence report.")
     parser.add_argument("--latencies", default="results/adversary_worst_fresh.csv", help="Path to latencies CSV")
     parser.add_argument("--config", default="results/adversary_worst_config.json", help="Optional config JSON path")
     parser.add_argument("--summary", default=None, help="Optional summary.json path (from target runner)")
+    parser.add_argument("--mode", choices=["file", "real"], default="file", help="Load from file or invoke run_real")
+    parser.add_argument("--cmd", default=None, help="Command template with {cfg} and {out} when --mode real")
     parser.add_argument("--deadline", type=float, default=200.0, help="Deadline in microseconds (default 200.0)")
     parser.add_argument("--q", type=float, default=0.99, help="POT threshold quantile (default 0.99)")
     parser.add_argument("--label", default="MOCK DATA (NOT REAL QNX)", help="Report source label")
     parser.add_argument("--out", default="results/timing_evidence_mock.pdf", help="Output PDF path")
     args = parser.parse_args()
 
-    lat = np.loadtxt(args.latencies)
     cfg = json.loads(pathlib.Path(args.config).read_text(encoding="utf-8")) if args.config and pathlib.Path(args.config).exists() else None
-    summ = json.loads(pathlib.Path(args.summary).read_text(encoding="utf-8")) if args.summary and pathlib.Path(args.summary).exists() else None
+    if args.mode == "real":
+        if not args.cmd:
+            raise ValueError("--mode real requires --cmd template with {cfg} and {out} placeholders.")
+        if not cfg:
+            raise ValueError("--mode real requires a valid --config JSON file.")
+        lat, summ = run_real(cfg, args.cmd, save_dir=pathlib.Path(args.out).parent, prefix="real_report")
+    else:
+        lat = np.loadtxt(args.latencies)
+        summ = _resolve_summary(args.latencies, args.summary)
 
     res = generate_report(
         lat,

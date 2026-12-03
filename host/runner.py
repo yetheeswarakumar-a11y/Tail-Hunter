@@ -1,5 +1,6 @@
 import json
 import pathlib
+import shutil
 import subprocess
 import tempfile
 
@@ -64,13 +65,30 @@ def run_mock_adversarial(cfg, n=20000):
     return base + np.where(spikes_main, tail_main, 0.0) + np.where(spikes_mem, tail_mem, 0.0)
 
 
-def run_real(cfg, cmd_template):
-    """Invoke A's runner via a command template with {cfg} and {out} placeholders."""
+def run_real(cfg, cmd_template, save_dir="results", prefix="real"):
+    """Invoke A's runner via a command template with {cfg} and {out} placeholders.
+
+    Copies latencies.csv and summary.json (if produced) to save_dir and returns (latencies, summary).
+    """
     with tempfile.TemporaryDirectory() as d:
-        cfg_path = pathlib.Path(d) / "cfg.json"
-        cfg_path.write_text(json.dumps(cfg))
+        tmp_dir = pathlib.Path(d)
+        cfg_path = tmp_dir / "cfg.json"
+        cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
         subprocess.run(cmd_template.format(cfg=cfg_path, out=d), shell=True, check=True)
-        return np.loadtxt(pathlib.Path(d) / "latencies.csv")
+
+        lat_src = tmp_dir / "latencies.csv"
+        sum_src = tmp_dir / "summary.json"
+        latencies = np.loadtxt(lat_src)
+        summary = json.loads(sum_src.read_text(encoding="utf-8")) if sum_src.exists() else None
+
+        if save_dir is not None:
+            dest_dir = pathlib.Path(save_dir)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(lat_src, dest_dir / f"{prefix}_latencies.csv")
+            if sum_src.exists():
+                shutil.copy2(sum_src, dest_dir / f"{prefix}_summary.json")
+
+        return latencies, summary
 
 
 def run(cfg, mode="mock", **kw):

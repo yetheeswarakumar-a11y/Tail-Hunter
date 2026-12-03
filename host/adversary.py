@@ -55,21 +55,22 @@ def make_sampler(name, seed):
     raise ValueError(f"Unknown sampler: {name}")
 
 
-def evaluate_config(cfg, mode="mock", cmd_template=None, n=20000):
-    """Run target/mock under cfg and return (latencies, p99.9, max_latency)."""
+def evaluate_config(cfg, mode="mock", cmd_template=None, n=20000, save_dir=None, prefix="real"):
+    """Run target/mock under cfg and return (latencies, p99.9, max_latency, summary)."""
     if mode == "real":
         if not cmd_template:
             raise ValueError("Real mode requires --cmd template with {cfg} and {out} placeholders.")
-        x = run(cfg, mode="real", cmd_template=cmd_template)
+        x, summary = run(cfg, mode="real", cmd_template=cmd_template, save_dir=save_dir, prefix=prefix)
     elif mode == "mock":
         x = run(cfg, mode="mock_adversarial", n=n)
+        summary = None
     else:
         raise ValueError(f"Unsupported mode: {mode}")
 
     x = np.asarray(x, dtype=float)
     p99_9 = float(np.quantile(x, 0.999))
     max_lat = float(np.max(x))
-    return x, p99_9, max_lat
+    return x, p99_9, max_lat, summary
 
 
 def run_single_study(sampler_name, repeat_idx, n_trials, mode="mock", cmd_template=None, n=20000, out_dir=None):
@@ -83,7 +84,11 @@ def run_single_study(sampler_name, repeat_idx, n_trials, mode="mock", cmd_templa
         nonlocal best_so_far
         trial_seed = 1000 * repeat_idx + trial.number
         cfg = suggest_config(trial, seed=trial_seed)
-        _, p99_9, max_lat = evaluate_config(cfg, mode=mode, cmd_template=cmd_template, n=n)
+        _, p99_9, max_lat, _ = evaluate_config(
+            cfg, mode=mode, cmd_template=cmd_template, n=n,
+            save_dir=out_dir if mode == "real" else None,
+            prefix=f"real_{sampler_name}_r{repeat_idx}",
+        )
         best_so_far = max(best_so_far, p99_9)
         rows.append({
             "trial": int(trial.number),
@@ -150,7 +155,10 @@ def winners_curse_check(best_row, deadline, mode="mock", cmd_template=None, out_
     fresh_p99_9s = []
     for k in range(10):
         c = dict(best_cfg, seed=100000 + k)
-        _, p99_9_k, _ = evaluate_config(c, mode=mode, cmd_template=cmd_template, n=20000)
+        _, p99_9_k, _, _ = evaluate_config(
+            c, mode=mode, cmd_template=cmd_template, n=20000,
+            save_dir=None,
+        )
         fresh_p99_9s.append(p99_9_k)
 
     fresh_mean = float(np.mean(fresh_p99_9s))
@@ -159,7 +167,11 @@ def winners_curse_check(best_row, deadline, mode="mock", cmd_template=None, out_
 
     # Long fresh run for unbiased EVT (never run EVT on the selection sample)
     long_cfg = dict(best_cfg, seed=200000)
-    x_long, long_p99_9, long_max = evaluate_config(long_cfg, mode=mode, cmd_template=cmd_template, n=200000)
+    x_long, long_p99_9, long_max, long_summary = evaluate_config(
+        long_cfg, mode=mode, cmd_template=cmd_template, n=200000,
+        save_dir=out_dir if mode == "real" else None,
+        prefix="real_worst",
+    )
 
     fit = fit_pot(x_long, q=0.99)
     diag = run_diagnostics(x_long, d=deadline, q=0.99)
@@ -173,7 +185,9 @@ def winners_curse_check(best_row, deadline, mode="mock", cmd_template=None, out_
 
     if out_dir is not None:
         out_dir = pathlib.Path(out_dir)
-        np.savetxt(out_dir / "adversary_worst_fresh.csv", x_long, fmt="%.2f")
+        csv_name = "real_adversary_worst_fresh.csv" if mode == "real" else "adversary_worst_fresh.csv"
+        cfg_name = "real_adversary_worst_config.json" if mode == "real" else "adversary_worst_config.json"
+        np.savetxt(out_dir / csv_name, x_long, fmt="%.2f")
         meta = {
             "mode": mode,
             "is_mock": mode == "mock",
@@ -190,8 +204,9 @@ def winners_curse_check(best_row, deadline, mode="mock", cmd_template=None, out_
             "ci_low": float(ci_lo) if np.isfinite(ci_lo) else None,
             "ci_high": float(ci_hi) if np.isfinite(ci_hi) else None,
             "flags": diag["flags"],
+            "summary": long_summary,
         }
-        (out_dir / "adversary_worst_config.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        (out_dir / cfg_name).write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
     return {
         "best_cfg": best_cfg,
@@ -202,6 +217,7 @@ def winners_curse_check(best_row, deadline, mode="mock", cmd_template=None, out_
         "long_n": int(len(x_long)),
         "long_p99_9": long_p99_9,
         "long_max": long_max,
+        "long_summary": long_summary,
         "fit": fit,
         "diag": diag,
         "p_evt": float(p_evt),
@@ -265,6 +281,7 @@ def main():
     parser.add_argument("--deadline", type=float, default=200.0, help="Provisional deadline in us (default 200.0)")
     parser.add_argument("--mode", choices=["mock", "real"], default="mock", help="Runner mode (default mock)")
     parser.add_argument("--cmd", type=str, default=None, help="Command template for real mode ({cfg} and {out})")
+    parser.add_argument("--out-dir", type=str, default="results", help="Output directory (default results)")
     args = parser.parse_args()
 
     if args.mode == "real" and not args.cmd:
@@ -273,7 +290,7 @@ def main():
     n_trials = 20 if args.quick else args.trials
     n_repeats = 2 if args.quick else args.repeats
     mode_label = "MOCK" if args.mode == "mock" else "REAL"
-    out_dir = pathlib.Path("results")
+    out_dir = pathlib.Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     all_dfs = {}
@@ -303,8 +320,12 @@ def main():
           f"(95% CI [{wc['ci_low']:.2e}, {wc['ci_high']:.2e}]) | Empirical: {wc['p_emp']:.2e}")
     print(f"  Fresh diagnostics: {wc['diag']['flags']} | status={wc['diag']['sufficiency']['status']}")
 
-    conv_path = out_dir / "adversary_convergence.png"
-    summary_path = out_dir / "adversary_summary.md"
+    if args.mode == "real":
+        conv_path = out_dir / "real_adversary_convergence.png"
+        summary_path = out_dir / "real_adversary_summary.md"
+    else:
+        conv_path = out_dir / "adversary_convergence.png"
+        summary_path = out_dir / "adversary_summary.md"
     plot_convergence(all_dfs, conv_path, mode_label=mode_label, n_trials=n_trials, n_repeats=n_repeats)
     write_adversary_summary(
         all_dfs, wc, summary_path, mode_label=mode_label, n_trials=n_trials, n_repeats=n_repeats, deadline=args.deadline
