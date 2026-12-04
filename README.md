@@ -92,3 +92,14 @@ pytest -v -p no:cacheprovider tests
 4. **Temporal dependence**: Strong burst clustering (`theta << 1`) shrinks effective tail sample size and inflates block-bootstrap intervals to `7.5x–8.9x` truth when bursts reach the block scale.
 5. **QNX instrumentation under QEMU**: Adaptive Partitioning Scheduler (APS) behavior and `tracelogger` kernel tracing may differ or be unavailable in QEMU emulation.
 6. **Provisional contract & bounded search**: Parameter ranges (`cpu_hogs 0–8`, `hog_priority 1–63`, `flood_rate 0–50000`, `memory_mb 0–256`), deadline (`200 us`), and `run_real --cmd` invocation are provisional pending confirmation with Person A; Optuna search has only been exercised against the MOCK response surface and explores bounded stress configs rather than proving a formal global worst case on QNX.
+
+## Real QNX 8.0 measurements and limitations (as of 4 Dec 2026)
+
+- Target: QNX 8.0 in QEMU with 2 virtual CPUs on a WSL host. All timing is relative, not absolute hardware numbers.
+- Timer resolution: clock_getres reports 1,000,000 ns (1 ms). ClockPeriod() returns "Not supported" in this VM, so the tick cannot be changed. All comparisons use the same 1 ms tick.
+- Run-to-run variation is large: mean wake-up lateness across 5 idle runs ranged from 677 to 1,383 us.
+- Observed (5 runs of 500 cycles each, 2 ms placeholder deadline): 4 CPU hogs with the loop at default priority missed it in 2,498 of 2,500 cycles; with the loop at SCHED_FIFO 50 and hogs at default priority, 16 of 2,500.
+- Excluded: an earlier "priority ladder" (hogs at 10, 50, 60). The hogs started after the loop and a low-priority launcher may have been starved, so those runs may not have been attacks. The runner now starts the loop first.
+- Latency is currently safety_loop wake-up lateness, not end-to-end sensor-to-alert time.
+- msg_flood is a pipe-based stand-in for native message traffic. No supervisor exists yet, so restarts and recovery times are not measured.
+- The 1000 us and 2000 us deadlines in current runs are placeholders. The real deadline will be set from the idle distribution.

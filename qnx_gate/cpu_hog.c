@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <stdint.h>
 #include <unistd.h>
 
 int main(int argc, char **argv)
@@ -29,6 +30,10 @@ int main(int argc, char **argv)
         return 2;
     }
 
+    struct timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    int64_t end_ns = (int64_t)t0.tv_sec * 1000000000LL + t0.tv_nsec + duration_s * 1000000000LL;
+
     for (int i = 0; i < nproc; i++) {
         pid_t pid = fork();
         if (pid < 0) { perror("fork"); return 1; }
@@ -42,13 +47,11 @@ int main(int argc, char **argv)
                     fprintf(stderr, "warning: hog priority %d not applied (%s)\n", prio, strerror(rc));
             }
             struct timespec t;
-            clock_gettime(CLOCK_MONOTONIC, &t);
-            time_t end = t.tv_sec + duration_s;
             volatile unsigned long x = 0;
             for (;;) {
-                for (int k = 0; k < 1000000; k++) x += (unsigned long)k;
                 clock_gettime(CLOCK_MONOTONIC, &t);
-                if (t.tv_sec >= end) break;
+                if ((int64_t)t.tv_sec * 1000000000LL + t.tv_nsec >= end_ns) break;
+                for (int k = 0; k < 100000; k++) x += (unsigned long)k;
             }
             _exit(0);
         }
