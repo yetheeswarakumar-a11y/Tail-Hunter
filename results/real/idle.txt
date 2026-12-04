@@ -1,0 +1,15 @@
+cycles=500 period=10ms deadline=2000us
+lateness_us: mean=677.3 p50=600.0 p99=1392.2 p99.99=1619.5 max=1619.5
+deadline_misses=0 (0.000%)
+cycles=500 period=10ms deadline=2000us
+lateness_us: mean=1122.9 p50=1053.6 p99=1950.6 p99.99=2278.3 max=2278.3
+deadline_misses=3 (0.600%)
+cycles=500 period=10ms deadline=2000us
+lateness_us: mean=1383.1 p50=1344.6 p99=2086.7 p99.99=3069.1 max=3069.1
+deadline_misses=6 (1.200%)
+cycles=500 period=10ms deadline=2000us
+lateness_us: mean=1383.0 p50=1293.0 p99=2155.5 p99.99=3012.5 max=3012.5
+deadline_misses=22 (4.400%)
+cycles=500 period=10ms deadline=2000us
+lateness_us: mean=1032.0 p50=949.5 p99=1905.6 p99.99=2110.3 max=2110.3
+deadline_misses=2 (0.400%)
