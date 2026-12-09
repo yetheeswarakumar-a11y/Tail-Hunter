@@ -1,3 +1,6 @@
+/* safety_loop.c - critical path: wakes every PERIOD ms, records wake-up lateness.
+ * With -H it also writes a heartbeat to shared memory for the guardian.
+ * Usage: safety_loop [-p ms] [-d s] [-l deadline_us] [-r prio] [-o csv] [-H shm_name] */
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <pthread.h>
@@ -8,6 +11,8 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "hb.h"
 
 #define NS_PER_SEC 1000000000LL
 
@@ -28,6 +33,7 @@ static int cmp_i64(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
+/* Percentile on a sorted array (nearest-rank). */
 static int64_t pct(const int64_t *sorted, size_t n, double p)
 {
     size_t idx = (size_t)((p / 100.0) * (double)n);
@@ -35,6 +41,7 @@ static int64_t pct(const int64_t *sorted, size_t n, double p)
     return sorted[idx];
 }
 
+/* Try to run this thread with real-time FIFO scheduling. Not fatal if it fails. */
 static void set_realtime(int prio)
 {
     struct sched_param sp;
@@ -42,7 +49,8 @@ static void set_realtime(int prio)
     sp.sched_priority = prio;
     int rc = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
     if (rc != 0)
-        fprintf(stderr, "warning: SCHED_FIFO prio %d not applied (%s)\n", prio, strerror(rc));
+        fprintf(stderr, "warning: SCHED_FIFO prio %d not applied (%s); "
+                        "running with default scheduling\n", prio, strerror(rc));
     else
         fprintf(stderr, "running with SCHED_FIFO priority %d\n", prio);
 }
@@ -54,15 +62,19 @@ int main(int argc, char **argv)
     const char *out = NULL;
     int opt;
 
-    while ((opt = getopt(argc, argv, "p:d:l:r:o:")) != -1) {
+    const char *hbname = NULL;
+
+    while ((opt = getopt(argc, argv, "p:d:l:r:o:H:")) != -1) {
         switch (opt) {
         case 'p': period_ms = atol(optarg); break;
         case 'd': duration_s = atol(optarg); break;
         case 'l': deadline_us = atol(optarg); break;
         case 'r': rt_prio = atoi(optarg); break;
         case 'o': out = optarg; break;
+        case 'H': hbname = optarg; break;
         default:
-            fprintf(stderr, "usage: %s [-p ms] [-d s] [-l deadline_us] [-r prio] [-o csv]\n", argv[0]);
+            fprintf(stderr, "usage: %s [-p ms] [-d s] [-l deadline_us] "
+                            "[-r prio] [-o csv] [-H shm_name]\n", argv[0]);
             return 2;
         }
     }
@@ -72,6 +84,14 @@ int main(int argc, char **argv)
     }
 
     if (rt_prio > 0) set_realtime(rt_prio);
+
+    struct ub_hb *hb = NULL;
+    if (hbname) {
+        hb = ub_hb_open(hbname);
+        if (!hb) return 1;
+        __atomic_store_n(&hb->last_ns, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&hb->count, 0, __ATOMIC_RELAXED);
+    }
 
     size_t n = (size_t)((duration_s * 1000) / period_ms);
     int64_t *late = malloc(n * sizeof *late);
@@ -90,7 +110,11 @@ int main(int argc, char **argv)
         } while (rc == EINTR);
 
         clock_gettime(CLOCK_MONOTONIC, &now);
-        late[i] = ts_to_ns(&now) - next;
+        late[i] = ts_to_ns(&now) - next; /* how late we woke up, in ns */
+        if (hb) {
+            __atomic_store_n(&hb->last_ns, ts_to_ns(&now), __ATOMIC_RELEASE);
+            __atomic_fetch_add(&hb->count, 1, __ATOMIC_RELAXED);
+        }
         next += period_ns;
     }
 
