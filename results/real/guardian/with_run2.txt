@@ -1,0 +1,6 @@
+== with guardian ==
+running with SCHED_FIFO priority 50
+cycles=1200 period=10ms deadline=1000us
+lateness_us: mean=1508.6 p50=1108.1 p99=15586.2 p99.99=48029.8 max=48029.8
+deadline_misses=895 (74.583%)
+{"stalls":[{"stall_start_ms":3218.1,"detected_ms":3269.9,"killed_ms":3271.1,"resumed_ms":3275.0,"down_ms":56.9},{"stall_start_ms":4488.1,"detected_ms":4538.6,"killed_ms":4538.9,"resumed_ms":4542.6,"down_ms":54.5},{"stall_start_ms":6727.9,"detected_ms":6783.9,"killed_ms":6784.2,"resumed_ms":6784.5,"down_ms":56.6}],"restarts":2,"circuit_open":true,"stall_threshold_ms":50,"duration_ms":9023.1}

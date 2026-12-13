@@ -1,0 +1,4 @@
+running with SCHED_FIFO priority 50
+cycles=1200 period=10ms deadline=5000us
+lateness_us: mean=1850.4 p50=1724.7 p99=6153.6 p99.99=10659.7 max=10659.7
+deadline_misses=37 (3.083%)
