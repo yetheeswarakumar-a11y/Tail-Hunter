@@ -1,0 +1,5 @@
+== without guardian ==
+running with SCHED_FIFO priority 50
+cycles=1200 period=10ms deadline=5000us
+lateness_us: mean=666955.2 p50=1202.3 p99=3883314.7 p99.99=3986054.9 max=3986054.9
+deadline_misses=399 (33.250%)
