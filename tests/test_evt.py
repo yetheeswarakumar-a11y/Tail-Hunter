@@ -95,6 +95,27 @@ def test_ci_coverage_smoke():
     assert coverage >= 0.75
 
 
+def test_block_bootstrap_reports_failed_replicates(monkeypatch):
+    import host.evt as evt
+
+    def fail_fit(x, q=0.99):
+        raise ValueError("injected fit failure")
+
+    monkeypatch.setattr(evt, "fit_pot", fail_fit)
+    x = make_truth(n=2000, xi=0.2, sigma=20.0, u=100.0, zeta=0.05, seed=11)
+    d = solve_deadline(0.2, 20.0, 100.0, 0.05, target_p=1e-3)
+
+    with pytest.warns(RuntimeWarning, match="8 of 8 replicates failed"):
+        ci = block_bootstrap_ci(x, d, q=0.97, block=100, B=8, seed=2)
+
+    assert np.isnan(ci).all()
+
+
+def test_block_bootstrap_requires_positive_replicate_count():
+    with pytest.raises(ValueError, match="B must be positive"):
+        block_bootstrap_ci(np.arange(1, 10), d=20, B=0)
+
+
 def test_independence_diagnostic_iid_vs_clustered():
     """6. Independence diagnostic passes on iid data and fails on clustered data."""
     x_iid = make_truth(n=20000, xi=0.2, sigma=20.0, u=100.0, zeta=0.05, seed=0, p_stay=0.0)

@@ -26,6 +26,8 @@ def p_miss(d, fit):
 
 def block_bootstrap_ci(x, d, q=0.99, block=200, B=300, alpha=0.05, seed=0):
     """Block bootstrap keeps time correlation so bounds are not overconfident."""
+    if B <= 0:
+        raise ValueError("B must be positive")
     x = np.asarray(x, dtype=float)
     rng = np.random.default_rng(seed)
     n = len(x)
@@ -33,13 +35,25 @@ def block_bootstrap_ci(x, d, q=0.99, block=200, B=300, alpha=0.05, seed=0):
     nb = max(1, n // eff_block)
     high = max(1, n - eff_block)
     est = []
+    failures = []
     for _ in range(B):
         starts = rng.integers(0, high, nb)
         xb = np.concatenate([x[s:s + eff_block] for s in starts])
         try:
-            est.append(p_miss(d, fit_pot(xb, q)))
-        except Exception:
-            pass
+            estimate = p_miss(d, fit_pot(xb, q))
+            if not np.isfinite(estimate):
+                raise ValueError("bootstrap estimate is not finite")
+            est.append(estimate)
+        except (ValueError, RuntimeError, FloatingPointError, np.linalg.LinAlgError) as exc:
+            failures.append(exc)
+    if failures:
+        warnings.warn(
+            f"bootstrap CI unavailable: {len(failures)} of {B} replicates failed "
+            f"(first error: {failures[0]})",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return np.array([np.nan, np.nan])
     if len(est) < 2:
         return np.array([np.nan, np.nan])
     return np.quantile(est, [alpha / 2, 1 - alpha / 2])

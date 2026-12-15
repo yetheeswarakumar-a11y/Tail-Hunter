@@ -66,7 +66,7 @@ def run_mock_adversarial(cfg, n=20000):
 
 
 def run_real(cfg, cmd_template, save_dir="results", prefix="real"):
-    """Invoke A's runner via a command template with {cfg} and {out} placeholders.
+    """Invoke the target runner via a command template with {cfg} and {out} placeholders.
 
     Copies latencies.csv and summary.json (if produced) to save_dir and returns (latencies, summary).
     """

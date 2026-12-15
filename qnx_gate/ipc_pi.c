@@ -2,6 +2,7 @@
  * Server (prio 10) and client (prio 50) are separate processes.
  * Usage: ipc_pi -m inherit|fixed [-d secs] [-p period_ms] [-o rtt.csv] */
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdint.h>
@@ -12,6 +13,8 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "parse_args.h"
 
 static int64_t now_ns(void)
 {
@@ -37,7 +40,21 @@ static int client(int chid, pid_t server, long secs, long period_ms, const char 
     long cap = secs * 1000 / period_ms + 10, n = 0, over = 0;
     double *rtt = malloc(cap * sizeof *rtt), max = 0;
     if (!rtt) { perror("malloc"); return 1; }
-    int64_t period = period_ms * 1000000LL, next = now_ns() + period, end = now_ns() + secs * 1000000000LL;
+    int64_t period = period_ms * 1000000LL;
+    int64_t end_base = now_ns();
+    if (end_base < 0 || secs > (INT64_MAX - end_base) / 1000000000LL) {
+        fprintf(stderr, "duration is too large for the monotonic timer\n");
+        free(rtt);
+        return 1;
+    }
+    int64_t next_base = now_ns();
+    if (next_base < 0 || next_base > INT64_MAX - period) {
+        fprintf(stderr, "period is too large for the monotonic timer\n");
+        free(rtt);
+        return 1;
+    }
+    int64_t next = next_base + period;
+    int64_t end = end_base + secs * 1000000000LL;
     while (now_ns() < end && n < cap) {
         struct timespec ts = { next / 1000000000LL, next % 1000000000LL };
         while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
@@ -69,13 +86,24 @@ int main(int argc, char **argv)
     int opt;
     while ((opt = getopt(argc, argv, "m:d:p:o:")) != -1) {
         if (opt == 'm') mode = optarg;
-        else if (opt == 'd') secs = atol(optarg);
-        else if (opt == 'p') period_ms = atol(optarg);
-        else if (opt == 'o') out = optarg;
+        else if (opt == 'd') {
+            if (parse_long_option(argv[0], 'd', optarg, 1, LONG_MAX, &secs) != 0) return 2;
+        } else if (opt == 'p') {
+            if (parse_long_option(argv[0], 'p', optarg, 1, LONG_MAX, &period_ms) != 0) return 2;
+        } else if (opt == 'o') out = optarg;
         else return 2;
     }
-    if (secs <= 0 || period_ms <= 0 || (strcmp(mode, "inherit") && strcmp(mode, "fixed"))) {
+    if ((strcmp(mode, "inherit") && strcmp(mode, "fixed")) ||
+        secs > (LONG_MAX - 10) / 1000 ||
+        secs > INT64_MAX / 1000000000LL ||
+        period_ms > INT64_MAX / 1000000LL) {
         fprintf(stderr, "usage: %s -m inherit|fixed [-d secs] [-p ms] [-o csv]\n", argv[0]);
+        fprintf(stderr, "%s: duration or period is outside the safe range\n", argv[0]);
+        return 2;
+    }
+    long max_requests = secs * 1000 / period_ms + 10;
+    if ((uintmax_t)max_requests > (uintmax_t)SIZE_MAX / sizeof(double)) {
+        fprintf(stderr, "%s: request sample allocation would be too large\n", argv[0]);
         return 2;
     }
     unsigned flags = _NTO_CHF_DISCONNECT;

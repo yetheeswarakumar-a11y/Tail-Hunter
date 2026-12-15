@@ -1,0 +1,32 @@
+# Limitations and future work
+
+UNBREAKABLE is an experimental measurement and defense prototype. Its results must be interpreted within the limits below.
+
+## Current limitations
+
+- **Environment provenance:** The retained target log identifies QNX 8.0.0 and lists two processors at 2,289 MHz each (approximately 2,290 MHz). Person A reports `pidin syspage` output `#Cpu=2` and `nsec_inc:000f4240` (`0x000F4240` = 1,000,000 ns), verifying the QNX system clock increment as 1 ms based on reported direct evidence. This does not establish hardware timer precision, wake-up accuracy, or scheduling determinism; the syspage output is not retained in the matrix archive. Person A reports QEMU arguments `-smp 2 -m 1G`. The recovered QEMU invocation contained no explicit KVM accelerator option. Person A could not read `/dev/kvm`, and actual KVM acceleration status was not independently measured. Therefore, KVM status remains unverified. The launch command is not retained as a launch log, and no physical-hardware result set is present.
+- **Limited repeats:** The matrix has five fresh re-runs of the selected configuration but only one 30-trial TPE search and one 30-trial Random search per defense. This does not establish optimizer consistency, statistical significance, stable distributions, confidence guarantees, or worst-case behavior.
+- **Incomplete tail study:** There is no complete tail-statistics study across all real-QNX experiments.
+- **Optimizer comparison limits:** A REAL QNX four-defense matrix is retained in `results/real/matrix_20261215_full_backup.tar.gz`. Checked-in source passes `args.seed` to both Optuna samplers and defaults it to `1`; recovered shell history supports explicit seed `1` for `none`, `sporadic`, and `affinity` only. Guardian's original optimizer sampler seed and exact original matrix command remain unverified. Guardian's long-run configuration records seed `99999`, distinct from the sampler seed. The archive itself lacks shell history. The checked-in search code maximizes p99.9, but the recovered candidate commit predates execution and does not establish the executed working-tree source. TPE and Random sampled different configurations, and there is only one search per optimizer/defense, so comparisons are descriptive and not statistically conclusive.
+- **Candidate source revision:** Person A reports recovered HEAD `7d0f956ca5516a36c6aef2fff9c970d5484187b9` (2026-12-13 16:54:04 +0000). It predates the 2026-12-15 matrix; the exact experiment-time source state remains unverified.
+- **Matrix crash behavior untested:** `crash_at_ms = 0` in all matrix configurations. Guardian crash/restart recovery therefore was not evaluated by these optimizer, fresh-run, or long-duration results.
+- **Attacker evidence scope:** The retained four-defense matrix includes measured CPU, memory-pressure, and pipe-based flood configurations. No completed real-QNX crash-injection result is verified; the matrix set `crash_at_ms = 0`. The flood helper is pipe-based, not a native QNX message-channel flood.
+- **Optimizer failures versus deadline misses:** No optimizer trial failures were recorded in the four matrix runs, as reported by Person A and supported by 30 valid trials per sampler/defense and no archived `error.txt`. This does not mean there were zero deadline misses; misses are reported separately in the result tables.
+- **Active QEMU status:** Person A's latest inspection reported QEMU still running but no matching matrix/runner scripts. This is point-in-time information only; do not terminate or interact with that process.
+- **Crash-runner targeting:** `host/run_qnx.py` launches `crash_after` only when a message-flood or memory-pressure process supplies a target PID. Setting `crash_at_ms` alongside CPU hogs alone does not launch the crash helper.
+- **Kernel trace not analyzed:** A trace file exists, but parsing failed. No successful kernel trace analysis is claimed.
+- **Metric scope:** The instrumented metric is periodic wake-up lateness. It is not sensor-to-alert latency or end-to-end application response time.
+- **Guardian scope:** The guardian manages only its direct service children and descendants that remain in their managed process groups. Detached descendants that leave a group are outside its tracking. Its startup handshake confirms shell execution and a live direct child at one check, not application readiness. It reduced but did not eliminate deadline misses. In v2, the reported 53.6–62.8 ms downtime is measured from the last heartbeat before a stall until heartbeat activity resumes, not complete application recovery.
+- **Configuration dependence:** CPU affinity and sporadic scheduling budgets can behave differently under other priorities, workloads, CPU counts, or platform configurations. An earlier affinity run recorded 0/1,200 misses, but the matrix's five affinity fresh runs were variable, including a 220.3 ms p99.9 / 2.167% miss-rate outlier. Guardian had zero observed misses in five fresh runs and one 12,000-sample validation, but a Guardian TPE trial had p99.9 243,459.587 µs (about 243.46 ms) that did not recur in those follow-ups. Sporadic misses increased as the tested competing process count rose from 2 to 4 to 8 in the separate earlier experiment.
+- **No adaptive partitioning:** UNBREAKABLE does not implement or measure QNX adaptive partitioning. The repository evidence does not establish QNX 8.0 product-level support status; avoid making that broader claim.
+- **No EVT validation on real QNX:** The committed EVT validation is synthetic, and the mock search/extrapolation studies are mock. None demonstrates that the estimator is validated for real-QNX measurements.
+- **Not certified:** This is not a safety-certified product and makes no hard real-time guarantee.
+
+## Further work
+
+1. Repeat experiments across more independent runs and varied workload configurations.
+2. Test on a broader set of QEMU settings and on physical QNX hardware.
+3. Complete tail-statistics analysis, with dependence diagnostics and adequate sample sizes for each real measurement.
+4. Repeat the real-QNX optimizer searches across independent seeds and matched configurations where causal defense comparisons are required; preserve exact commands, source revision, sampler seeds, and environment probes alongside outputs.
+5. Resolve the kernel trace parsing issue and analyze traces only after successful parsing.
+6. Expand end-to-end instrumentation if sensor-to-alert or application response time is the desired metric.

@@ -22,7 +22,7 @@ except ModuleNotFoundError:
 
 optuna.logging.set_verbosity(optuna.logging.WARNING)
 
-# PROVISIONAL parameter bounds (to be confirmed with Person A)
+# PROVISIONAL parameter bounds; not confirmed against a retained real-target configuration.
 SEARCH_SPACE = {
     "cpu_hogs": (0, 8, 1),
     "hog_priority": (1, 63, 1),

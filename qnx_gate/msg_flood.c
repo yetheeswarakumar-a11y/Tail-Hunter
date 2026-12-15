@@ -2,6 +2,7 @@
  * version is a later step. rate=0 means as fast as possible. */
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -10,6 +11,8 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "parse_args.h"
 
 static int64_t now_ns(void)
 {
@@ -24,17 +27,20 @@ int main(int argc, char **argv)
     int opt;
     while ((opt = getopt(argc, argv, "r:d:z:")) != -1) {
         switch (opt) {
-        case 'r': rate = atol(optarg); break;
-        case 'd': duration_s = atol(optarg); break;
-        case 'z': size = atol(optarg); break;
+        case 'r':
+            if (parse_long_option(argv[0], 'r', optarg, 0, LONG_MAX, &rate) != 0) return 2;
+            break;
+        case 'd':
+            if (parse_long_option(argv[0], 'd', optarg, 1, INT64_MAX / 1000000000LL, &duration_s) != 0)
+                return 2;
+            break;
+        case 'z':
+            if (parse_long_option(argv[0], 'z', optarg, 1, 4096, &size) != 0) return 2;
+            break;
         default:
             fprintf(stderr, "usage: %s [-r msgs_per_s] [-d duration_s] [-z bytes]\n", argv[0]);
             return 2;
         }
-    }
-    if (rate < 0 || duration_s <= 0 || size <= 0 || size > 4096) {
-        fprintf(stderr, "bad arguments (size must be 1..4096)\n");
-        return 2;
     }
     signal(SIGPIPE, SIG_IGN);
 
@@ -52,7 +58,15 @@ int main(int argc, char **argv)
 
     char msg[4096];
     memset(msg, 'x', sizeof msg);
-    int64_t start = now_ns(), end = start + duration_s * 1000000000LL;
+    int64_t start = now_ns();
+    if (start < 0 || duration_s > (INT64_MAX - start) / 1000000000LL) {
+        fprintf(stderr, "%s: duration is too large for the monotonic timer\n", argv[0]);
+        close(fd[1]);
+        int status;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        return 2;
+    }
+    int64_t end = start + duration_s * 1000000000LL;
     int64_t gap = rate > 0 ? 1000000000LL / rate : 0, next = start;
     unsigned long sent = 0;
 

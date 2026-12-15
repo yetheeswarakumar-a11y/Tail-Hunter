@@ -9,11 +9,15 @@ import numpy as np
 
 
 REQUIRED_SUMMARY_KEYS = ("n_samples", "restarts", "recovery_ms", "dropped")
-_INT_RE = re.compile(r"^[+-]?\d+$")
+_INT_RE = re.compile(r"^[+-]?[0-9]+$")
+_MAX_LATENCY = int(np.iinfo(np.int64).max)
 
 
 def validate_contract(latencies_path, summary_path, min_rows=1000):
     """Validate latencies.csv and summary.json against the target/host interface contract."""
+    if not isinstance(min_rows, int) or isinstance(min_rows, bool) or min_rows < 0:
+        return False, "CONTRACT FAIL: min_rows must be a non-negative integer"
+
     lat_p = pathlib.Path(latencies_path)
     sum_p = pathlib.Path(summary_path)
 
@@ -36,9 +40,14 @@ def validate_contract(latencies_path, summary_path, min_rows=1000):
                 f"CONTRACT FAIL: line {idx} in {lat_p} is not a strict integer ({s!r}); "
                 "must have no header, no floats, and no NaN"
             )
-        val = int(s)
-        if val <= 0:
-            return False, f"CONTRACT FAIL: non-positive latency {val} at line {idx} in {lat_p}"
+        try:
+            val = int(s)
+        except ValueError:
+            return False, f"CONTRACT FAIL: line {idx} in {lat_p} is outside the supported integer range"
+        if val < 0:
+            return False, f"CONTRACT FAIL: negative latency {val} at line {idx} in {lat_p}"
+        if val > _MAX_LATENCY:
+            return False, f"CONTRACT FAIL: latency at line {idx} exceeds the supported int64 range"
         values.append(val)
 
     n_rows = len(values)
@@ -81,11 +90,17 @@ def validate_contract(latencies_path, summary_path, min_rows=1000):
     if not isinstance(rec, list):
         return False, f"CONTRACT FAIL: recovery_ms must be a list, got {type(rec).__name__}"
     for i, item in enumerate(rec):
-        if not isinstance(item, (int, float)) or isinstance(item, bool) or not math.isfinite(float(item)) or item < 0:
+        if not isinstance(item, (int, float)) or isinstance(item, bool) or item < 0:
+            return False, f"CONTRACT FAIL: recovery_ms[{i}] must be a finite non-negative number, got {item!r}"
+        try:
+            finite = math.isfinite(float(item))
+        except OverflowError:
+            finite = False
+        if not finite:
             return False, f"CONTRACT FAIL: recovery_ms[{i}] must be a finite non-negative number, got {item!r}"
 
     return True, (
-        f"CONTRACT OK: {n_rows} positive integer samples (min={int(arr.min())}, max={int(arr.max())} us), "
+        f"CONTRACT OK: {n_rows} non-negative integer samples (min={int(arr.min())}, max={int(arr.max())} us), "
         f"n_samples={n_samples}, restarts={summary['restarts']}, dropped={summary['dropped']}"
     )
 
